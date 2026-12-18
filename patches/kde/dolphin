@@ -1,0 +1,3 @@
+#!/bin/sh
+export SOLID_DISABLE_UDISKS2=1
+exec /usr/bin/dolphin "$@"

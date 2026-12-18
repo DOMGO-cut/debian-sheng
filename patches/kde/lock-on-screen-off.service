@@ -1,0 +1,14 @@
+[Unit]
+Description=Lock screen when short-pressing power button to turn off display
+PartOf=graphical-session.target
+After=plasma-powerdevil.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/bin/lock-on-screen-off.py
+ExecStopPost=-/usr/bin/sudo -n /usr/local/sbin/screen-power-profile wake
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=plasma-workspace.target

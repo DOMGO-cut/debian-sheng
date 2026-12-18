@@ -1,0 +1,12 @@
+[Unit]
+Description=Retry binding cs35l43 1-0040 if early boot probe failed
+After=systemd-udev-settle.service
+Before=sound.target
+ConditionPathExists=!/sys/bus/i2c/drivers/cs35l43/1-0040
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo 1-0040 > /sys/bus/i2c/drivers/cs35l43/bind'
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,1 @@
+ACTION=="add|change", SUBSYSTEM=="backlight", KERNEL=="ktz8866-backlight", RUN+="/bin/chmod 0666 /sys$devpath/bl_power /sys$devpath/brightness"

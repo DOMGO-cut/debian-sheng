@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -u
+
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=/run/user/$(id -u)/bus}"
+
+# Wait up to 15s (60 * 0.25s) until plasmashell has instantiated both desktop and panels/wallpaper
+for _ in $(seq 1 60); do
+    if qdbus6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.wallpaper 0 2>/dev/null | grep -q '^Image: .\+' ; then
+        counts=$(qdbus6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript 'print(desktops().length + "," + panels().length)' 2>/dev/null || true)
+        d="${counts%%,*}"
+        p="${counts##*,}"
+        if [ -n "$d" ] && [ -n "$p" ] && [ "$d" -ge 1 ] 2>/dev/null && [ "$p" -ge 1 ] 2>/dev/null; then
+            break
+        fi
+    fi
+    sleep 0.25
+done
+
+# Extra buffer for FolderView desktop icons and Dock blur composition to finish
+sleep 2
+exit 0

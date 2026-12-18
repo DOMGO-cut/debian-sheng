@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+import hashlib
+import os
+import pwd
+import shutil
+import sys
+from PIL import Image, ImageFilter, ImageOps
+
+SDDM_DIR = "/usr/share/sddm/themes/debian-breeze"
+SDDM_CONF = os.path.join(SDDM_DIR, "theme.conf.user")
+WALLPAPER_SMALL = os.path.join(SDDM_DIR, "wallpaper_1524.jpg")
+LOCKSCREEN_SMALL = os.path.join(SDDM_DIR, "lockscreen_1524.jpg")
+LOCKSCREEN_BLUR = os.path.join(SDDM_DIR, "lockscreen_blur_1524.png")
+
+
+def resolve_user_home():
+    if len(sys.argv) > 1 and sys.argv[1]:
+        return pwd.getpwnam(sys.argv[1]).pw_dir
+    autologin = "/etc/sddm.conf.d/autologin.conf"
+    if os.path.exists(autologin):
+        for raw in open(autologin, "r", encoding="utf-8", errors="replace"):
+            line = raw.strip()
+            if line.startswith("User="):
+                user = line.split("=", 1)[1].strip()
+                if user:
+                    return pwd.getpwnam(user).pw_dir
+    for entry in pwd.getpwall():
+        if entry.pw_uid >= 1000 and entry.pw_dir.startswith("/home/"):
+            return entry.pw_dir
+    raise RuntimeError("No desktop user home found")
+
+
+def read_ini_image(path, section_suffix, prefer_prefix=None):
+    if not os.path.exists(path):
+        return None
+    section = None
+    best = None
+    fallback = None
+    with open(path, "r", encoding="utf-8", errors="replace") as f:
+        for raw in f:
+            line = raw.strip()
+            if line.startswith("[") and line.endswith("]"):
+                section = line
+            elif section and section.endswith(section_suffix) and line.startswith("Image="):
+                img = line.split("=", 1)[1].strip()
+                if img.startswith("file://"):
+                    img = img[7:]
+                if os.path.isfile(img):
+                    if prefer_prefix and section.startswith(prefer_prefix):
+                        best = img
+                        break
+                    if fallback is None:
+                        fallback = img
+    return best or fallback
+
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            b = f.read(65536)
+            if not b:
+                break
+            h.update(b)
+    return h.hexdigest()
+
+
+def ensure_scaled_jpeg(src_img, dst_jpg, src_hash=None):
+    if src_hash is None:
+        src_hash = file_sha256(src_img)
+    stamp_path = dst_jpg + ".sha256"
+    cur_stamp = open(stamp_path, "r").read().strip() if os.path.exists(stamp_path) else ""
+    if os.path.exists(dst_jpg) and cur_stamp == src_hash + ":s1524":
+        return src_hash
+    with Image.open(src_img) as im:
+        im = ImageOps.exif_transpose(im).convert("RGB")
+        fitted = ImageOps.fit(im, (1524, 1016), method=Image.Resampling.LANCZOS)
+        tmp = dst_jpg + ".tmp.jpg"
+        fitted.save(tmp, format="JPEG", quality=92, optimize=True)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, dst_jpg)
+    tmp_s = stamp_path + ".tmp"
+    with open(tmp_s, "w") as f:
+        f.write(src_hash + ":s1524\n")
+    os.chmod(tmp_s, 0o644)
+    os.replace(tmp_s, stamp_path)
+    return src_hash
+
+
+def ensure_blurred_png(src_jpg, dst_png, src_hash):
+    stamp_path = dst_png + ".sha256"
+    cur_stamp = open(stamp_path, "r").read().strip() if os.path.exists(stamp_path) else ""
+    if os.path.exists(dst_png) and cur_stamp == src_hash + ":blur24":
+        return
+    with Image.open(src_jpg) as im:
+        small = im.convert("RGB").resize((381, 254), resample=Image.Resampling.BILINEAR)
+        blurred = small.filter(ImageFilter.GaussianBlur(radius=14))
+        tmp = dst_png + ".tmp.png"
+        blurred.save(tmp, format="PNG", optimize=True)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, dst_png)
+    tmp_s = stamp_path + ".tmp"
+    with open(tmp_s, "w") as f:
+        f.write(src_hash + ":blur24\n")
+    os.chmod(tmp_s, 0o644)
+    os.replace(tmp_s, stamp_path)
+
+
+def sync_sddm(img_path, src_hash):
+    ext = os.path.splitext(img_path)[1].lower() or ".jpg"
+    if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+        ext = ".jpg"
+    dst = os.path.join(SDDM_DIR, "wallpaper" + ext)
+    tmp = dst + ".tmp"
+    if not os.path.exists(dst) or file_sha256(dst) != src_hash:
+        shutil.copyfile(img_path, tmp)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, dst)
+
+    conf_text = f"[General]\ntype=image\nbackground={dst}\nshowlogo=hidden\n"
+    cur = open(SDDM_CONF, "r", encoding="utf-8").read() if os.path.exists(SDDM_CONF) else ""
+    if cur != conf_text:
+        tmp_c = SDDM_CONF + ".tmp"
+        with open(tmp_c, "w", encoding="utf-8") as f:
+            f.write(conf_text)
+        os.chmod(tmp_c, 0o644)
+        os.replace(tmp_c, SDDM_CONF)
+
+
+def main():
+    home = resolve_user_home()
+    appletsrc = os.path.join(home, ".config/plasma-org.kde.plasma.desktop-appletsrc")
+    lockrc = os.path.join(home, ".config/kscreenlockerrc")
+
+    desk_img = read_ini_image(appletsrc, "[Wallpaper][org.kde.image][General]", "[Containments][1][")
+    if not desk_img:
+        return
+    desk_hash = file_sha256(desk_img)
+    sync_sddm(desk_img, desk_hash)
+    ensure_scaled_jpeg(desk_img, WALLPAPER_SMALL, desk_hash)
+
+    lock_img = read_ini_image(lockrc, "[Wallpaper][org.kde.image][General]") or desk_img
+    lock_hash = desk_hash if lock_img == desk_img else file_sha256(lock_img)
+    if lock_hash == desk_hash:
+        stamp_path = LOCKSCREEN_SMALL + ".sha256"
+        cur_stamp = open(stamp_path, "r").read().strip() if os.path.exists(stamp_path) else ""
+        if not os.path.exists(LOCKSCREEN_SMALL) or cur_stamp != lock_hash + ":s1524":
+            tmp = LOCKSCREEN_SMALL + ".tmp.jpg"
+            shutil.copyfile(WALLPAPER_SMALL, tmp)
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, LOCKSCREEN_SMALL)
+            tmp_s = stamp_path + ".tmp"
+            with open(tmp_s, "w") as f:
+                f.write(lock_hash + ":s1524\n")
+            os.chmod(tmp_s, 0o644)
+            os.replace(tmp_s, stamp_path)
+    else:
+        ensure_scaled_jpeg(lock_img, LOCKSCREEN_SMALL, lock_hash)
+
+    ensure_blurred_png(LOCKSCREEN_SMALL, LOCKSCREEN_BLUR, lock_hash)
+
+
+if __name__ == "__main__":
+    main()

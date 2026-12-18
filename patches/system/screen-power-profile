@@ -1,0 +1,47 @@
+#!/bin/bash
+set -u
+
+write_if_exists() {
+    local val="$1" path="$2"
+    if [ -w "$path" ]; then
+        printf "%s" "$val" > "$path" 2>/dev/null || true
+    fi
+}
+
+case "${1:-}" in
+    sleep)
+        write_if_exists powersave /sys/module/pcie_aspm/parameters/policy
+        for p in 0 3 7; do
+            write_if_exists powersave "/sys/devices/system/cpu/cpufreq/policy${p}/scaling_governor"
+        done
+        for c in 3 4 5 6 7; do
+            write_if_exists 0 "/sys/devices/system/cpu/cpu${c}/online"
+        done
+        write_if_exists 220000000 /sys/class/devfreq/3d00000.gpu/max_freq
+        write_if_exists 75000000 /sys/class/devfreq/1d84000.ufshc/max_freq
+        /usr/sbin/iw dev wlp1s0 set power_save on 2>/dev/null || true
+        ;;
+    wake)
+        for c in 3 4 5 6 7; do
+            write_if_exists 1 "/sys/devices/system/cpu/cpu${c}/online"
+        done
+        for p in 0 3 7; do
+            write_if_exists schedutil "/sys/devices/system/cpu/cpufreq/policy${p}/scaling_governor"
+        done
+        write_if_exists 680000000 /sys/class/devfreq/3d00000.gpu/max_freq
+        write_if_exists 300000000 /sys/class/devfreq/1d84000.ufshc/max_freq
+        /usr/sbin/iw dev wlp1s0 set power_save off 2>/dev/null || true
+        ;;
+    status)
+        echo "online=$(cat /sys/devices/system/cpu/online)"
+        echo "policy0=$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_governor 2>/dev/null)"
+        echo "gpu_max=$(cat /sys/class/devfreq/3d00000.gpu/max_freq 2>/dev/null)"
+        echo "ufs_max=$(cat /sys/class/devfreq/1d84000.ufshc/max_freq 2>/dev/null)"
+        echo "aspm=$(cat /sys/module/pcie_aspm/parameters/policy 2>/dev/null)"
+        echo "wifi_ps=$(/usr/sbin/iw dev wlp1s0 get power_save 2>/dev/null | awk '{print $NF}')"
+        ;;
+    *)
+        echo "Usage: $0 {sleep|wake|status}" >&2
+        exit 2
+        ;;
+esac

@@ -1,0 +1,13 @@
+{
+    "KPackageStructure": "KWin/Effect",
+    "KPlugin": {
+        "Category": "Appearance",
+        "Description": "Smooth unlock transition for the screen locker",
+        "EnabledByDefault": true,
+        "Id": "lockscreen_unlock",
+        "License": "GPL",
+        "Name": "Lockscreen Unlock"
+    },
+    "X-KDE-Ordering": 60,
+    "X-Plasma-API": "javascript"
+}

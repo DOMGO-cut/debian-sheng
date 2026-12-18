@@ -990,6 +990,7 @@ jobs:
             wireless-regdb \
             net-tools \
             qbootctl \
+            systemd-zram-generator \
             libglib2.0-0 \
             libprotobuf-c1 \
             libqmi-glib5 \
@@ -1141,7 +1142,16 @@ jobs:
             "$PLASMA_PACKAGE" plasma-workspace plasma-nm \
             sddm konsole firefox-esr \
             dolphin kate \
-            pipewire-alsa
+            pipewire-alsa \
+            python3-gi python3-pil \
+            qml6-module-org-kde-plasma-plasma5support \
+            qt6-virtualkeyboard-plugin qml6-module-qtquick-virtualkeyboard
+          if [[ "${{ inputs.language }}" == "zh_CN.UTF-8" && "${{ inputs.plasma_mobile }}" != "true" ]]; then
+            sudo chroot "$ROOTFS_MOUNT" apt-get install -y \
+              fcitx5 fcitx5-rime fcitx5-chinese-addons \
+              fcitx5-frontend-qt6 fcitx5-frontend-gtk3 fcitx5-frontend-gtk4 \
+              kde-config-fcitx5
+          fi
           echo "✓ KDE Plasma installed"
 
       - name: "Install KDE Plasma Plymouth Settings"
@@ -1201,6 +1211,162 @@ jobs:
         run: |
           sudo chroot "$ROOTFS_MOUNT" systemctl enable NetworkManager
           echo "✓ NetworkManager enabled"
+
+      - name: "Apply System & Hardware Optimizations"
+        run: |
+          # Audio amp rebind workaround
+          sudo install -D -m 0644 patches/system/cs35l43-rebind.service \
+            "$ROOTFS_MOUNT/etc/systemd/system/cs35l43-rebind.service"
+          sudo chroot "$ROOTFS_MOUNT" systemctl enable cs35l43-rebind.service
+
+          # Udev rules: Bluetooth keep-awake & backlight user control
+          sudo install -D -m 0644 patches/system/50-bluetooth-power.rules \
+            "$ROOTFS_MOUNT/etc/udev/rules.d/50-bluetooth-power.rules"
+          sudo install -D -m 0644 patches/system/90-ktz8866-bl-power.rules \
+            "$ROOTFS_MOUNT/etc/udev/rules.d/90-ktz8866-bl-power.rules"
+
+          # Disable NetworkManager Wi-Fi power saving while awake
+          sudo install -D -m 0644 patches/system/30-wifi-powersave.conf \
+            "$ROOTFS_MOUNT/etc/NetworkManager/conf.d/30-wifi-powersave.conf"
+
+          # ZRAM & VM tuning
+          sudo install -D -m 0644 patches/system/zram-generator.conf \
+            "$ROOTFS_MOUNT/etc/systemd/zram-generator.conf"
+          sudo install -D -m 0644 patches/system/99-zram.conf \
+            "$ROOTFS_MOUNT/etc/sysctl.d/99-zram.conf"
+
+          # Screen-off power profile helper & memory cleanup scripts
+          sudo install -D -m 0755 patches/system/screen-power-profile \
+            "$ROOTFS_MOUNT/usr/local/sbin/screen-power-profile"
+          sudo install -D -m 0755 patches/system/clean-mem-root \
+            "$ROOTFS_MOUNT/usr/local/bin/clean-mem-root"
+          sudo install -D -m 0755 patches/system/clean-tablet-memory \
+            "$ROOTFS_MOUNT/usr/local/bin/clean-tablet-memory"
+
+          sudo mkdir -p "$ROOTFS_MOUNT/etc/sudoers.d"
+          printf '%s ALL=(root) NOPASSWD: /usr/local/sbin/screen-power-profile sleep, /usr/local/sbin/screen-power-profile wake, /usr/local/sbin/screen-power-profile status\n' "${{ inputs.username }}" | \
+            sudo tee "$ROOTFS_MOUNT/etc/sudoers.d/screen-power-profile" >/dev/null
+          sudo chmod 0440 "$ROOTFS_MOUNT/etc/sudoers.d/screen-power-profile"
+
+          printf '%s ALL=(root) NOPASSWD: /usr/local/bin/clean-mem-root\n' "${{ inputs.username }}" | \
+            sudo tee "$ROOTFS_MOUNT/etc/sudoers.d/clean-mem" >/dev/null
+          sudo chmod 0440 "$ROOTFS_MOUNT/etc/sudoers.d/clean-mem"
+
+          # Disable smartmontools polling on UFS storage
+          sudo ln -sf /dev/null "$ROOTFS_MOUNT/etc/systemd/system/smartmontools.service"
+          echo "✓ System & hardware optimizations applied"
+
+      - name: "Apply KDE Plasma Desktop Optimizations"
+        if: ${{ inputs.desktop == 'KDE Plasma' && !inputs.plasma_mobile }}
+        run: |
+          USERNAME="${{ inputs.username }}"
+          USER_HOME="$ROOTFS_MOUNT/home/$USERNAME"
+
+          # Helper scripts & Dolphin udisks2 workaround
+          sudo install -D -m 0755 patches/kde/lock-on-screen-off.py \
+            "$ROOTFS_MOUNT/usr/local/bin/lock-on-screen-off.py"
+          sudo install -D -m 0755 patches/kde/wait-screen-wake.py \
+            "$ROOTFS_MOUNT/usr/local/bin/wait-screen-wake.py"
+          sudo install -D -m 0755 patches/kde/wait-plasma-desktop \
+            "$ROOTFS_MOUNT/usr/local/bin/wait-plasma-desktop"
+          sudo install -D -m 0755 patches/kde/dolphin \
+            "$ROOTFS_MOUNT/usr/local/bin/dolphin"
+          sudo install -D -m 0755 patches/kde/sync-kde-wallpaper \
+            "$ROOTFS_MOUNT/usr/local/sbin/sync-kde-wallpaper"
+
+          # System services for wallpaper sync & Plymouth->SDDM ordering
+          sudo install -D -m 0644 patches/kde/sync-kde-wallpaper.service \
+            "$ROOTFS_MOUNT/etc/systemd/system/sync-kde-wallpaper.service"
+          printf '[Unit]\nDescription=Watch KDE desktop and lockscreen wallpaper changes\n\n[Path]\nPathChanged=/home/%s/.config/plasma-org.kde.plasma.desktop-appletsrc\nPathChanged=/home/%s/.config/kscreenlockerrc\n\n[Install]\nWantedBy=multi-user.target\n' "${USERNAME}" "${USERNAME}" | \
+            sudo tee "$ROOTFS_MOUNT/etc/systemd/system/sync-kde-wallpaper.path" >/dev/null
+          sudo chroot "$ROOTFS_MOUNT" systemctl enable sync-kde-wallpaper.path
+
+          if [[ "${{ steps.partition.outputs.quiet_boot_enabled }}" == "true" ]]; then
+            sudo install -D -m 0644 patches/kde/sddm-plymouth.conf \
+              "$ROOTFS_MOUNT/etc/systemd/system/sddm.service.d/plymouth.conf"
+          fi
+
+          # SDDM HiDPI & virtual keyboard config
+          sudo install -D -m 0644 patches/kde/10-login.conf \
+            "$ROOTFS_MOUNT/etc/sddm.conf.d/10-login.conf"
+          if [[ "${{ inputs.language }}" != 'None (C.UTF-8)' ]]; then
+            LANG_VAL="${{ inputs.language }}"
+            LANG_SHORT="${LANG_VAL%%.*}"
+            sudo sed -i "s|^GreeterEnvironment=.*|&,LANG=${LANG_VAL},LANGUAGE=${LANG_SHORT}|" \
+              "$ROOTFS_MOUNT/etc/sddm.conf.d/10-login.conf"
+          fi
+
+          # System-wide systemd user units & drop-ins
+          sudo install -D -m 0644 patches/kde/lock-on-screen-off.service \
+            "$ROOTFS_MOUNT/etc/systemd/user/lock-on-screen-off.service"
+          sudo install -D -m 0644 patches/kde/plasma-logout-greeter.service \
+            "$ROOTFS_MOUNT/etc/systemd/user/plasma-logout-greeter.service"
+          sudo install -D -m 0644 patches/kde/wait-desktop.conf \
+            "$ROOTFS_MOUNT/etc/systemd/user/plasma-ksplash-ready.service.d/wait-desktop.conf"
+          sudo install -D -m 0644 patches/kde/kwin-drm.conf \
+            "$ROOTFS_MOUNT/etc/systemd/user/plasma-kwin_wayland.service.d/drm.conf"
+          sudo install -D -m 0644 patches/kde/powerdevil-no-ddcutil.conf \
+            "$ROOTFS_MOUNT/etc/systemd/user/plasma-powerdevil.service.d/no-ddcutil.conf"
+
+          sudo mkdir -p \
+            "$ROOTFS_MOUNT/etc/systemd/user/plasma-workspace.target.wants" \
+            "$ROOTFS_MOUNT/etc/systemd/user/graphical-session.target.wants"
+          sudo ln -sf /etc/systemd/user/lock-on-screen-off.service \
+            "$ROOTFS_MOUNT/etc/systemd/user/plasma-workspace.target.wants/lock-on-screen-off.service"
+          sudo ln -sf /etc/systemd/user/plasma-logout-greeter.service \
+            "$ROOTFS_MOUNT/etc/systemd/user/graphical-session.target.wants/plasma-logout-greeter.service"
+          sudo ln -sf /dev/null \
+            "$ROOTFS_MOUNT/etc/systemd/user/plasma-baloorunner.service"
+
+          # SDDM & Lockscreen QML, PAM fingerprint & pre-blurred wallpaper support
+          sudo install -D -m 0644 patches/kde/display-brightness-off-symbolic.svg \
+            "$ROOTFS_MOUNT/usr/share/sddm/themes/debian-breeze/display-brightness-off-symbolic.svg"
+          sudo install -D -m 0644 patches/kde/FrostedWallpaperFader.qml \
+            "$ROOTFS_MOUNT/usr/share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen/FrostedWallpaperFader.qml"
+          sudo ln -sf /usr/share/plasma/shells/org.kde.plasma.desktop/contents/lockscreen/FrostedWallpaperFader.qml \
+            "$ROOTFS_MOUNT/usr/share/sddm/themes/debian-breeze/FrostedWallpaperFader.qml"
+          sudo python3 patches/kde/patch_kde_qml.py "$ROOTFS_MOUNT"
+
+          # KWin smooth lockscreen unlock effect
+          sudo mkdir -p "$ROOTFS_MOUNT/usr/share/kwin/effects/lockscreen_unlock"
+          sudo cp -r patches/kde/lockscreen_unlock/* \
+            "$ROOTFS_MOUNT/usr/share/kwin/effects/lockscreen_unlock/"
+
+          # User default KDE/PowerDevil/ScreenLocker configs & background bloat suppression
+          sudo mkdir -p "$USER_HOME/.config/autostart" "$USER_HOME/.config/environment.d"
+          sudo install -m 0600 patches/kde/kwinrc "$USER_HOME/.config/kwinrc"
+          sudo install -m 0600 patches/kde/powerdevilrc "$USER_HOME/.config/powerdevilrc"
+          sudo install -m 0600 patches/kde/kscreenlockerrc "$USER_HOME/.config/kscreenlockerrc"
+
+          for desk in baloo_file.desktop org.kde.discover.notifier.desktop org.kde.kdeconnect.daemon.desktop org.kde.xwaylandvideobridge.desktop; do
+            if [ -f "$ROOTFS_MOUNT/etc/xdg/autostart/$desk" ]; then
+              sudo cp "$ROOTFS_MOUNT/etc/xdg/autostart/$desk" "$USER_HOME/.config/autostart/$desk"
+              echo "Hidden=true" | sudo tee -a "$USER_HOME/.config/autostart/$desk" >/dev/null
+            else
+              printf '[Desktop Entry]\nType=Application\nHidden=true\n' | \
+                sudo tee "$USER_HOME/.config/autostart/$desk" >/dev/null
+            fi
+          done
+
+          if [[ "${{ inputs.language }}" != 'None (C.UTF-8)' ]]; then
+            LANG_VAL="${{ inputs.language }}"
+            LANG_SHORT="${LANG_VAL%%.*}"
+            printf 'LANG=%s\nLANGUAGE=%s:%s\nLC_ALL=%s\n' "${LANG_VAL}" "${LANG_SHORT}" "${LANG_SHORT%%_*}" "${LANG_VAL}" | \
+              sudo tee "$USER_HOME/.config/environment.d/99-locale.conf" >/dev/null
+          fi
+
+          if [[ "${{ inputs.language }}" == "zh_CN.UTF-8" ]]; then
+            sudo mkdir -p "$USER_HOME/.config/fcitx5"
+            sudo install -m 0644 patches/kde/fcitx5-config "$USER_HOME/.config/fcitx5/config"
+            sudo install -m 0600 patches/kde/fcitx5-profile "$USER_HOME/.config/fcitx5/profile"
+            printf 'XMODIFIERS=@im=fcitx\n' | \
+              sudo tee "$USER_HOME/.config/environment.d/fcitx5.conf" >/dev/null
+            sudo sed -i '/^\[Wayland\]$/a InputMethod[$e]=/usr/share/applications/fcitx5-wayland-launcher.desktop' \
+              "$USER_HOME/.config/kwinrc"
+          fi
+
+          sudo chroot "$ROOTFS_MOUNT" chown -R "${USERNAME}:${USERNAME}" "/home/${USERNAME}/.config"
+          echo "✓ KDE Plasma desktop optimizations applied"
 
       # ----------------------------------------------------------------
       # Finalize & Unmount

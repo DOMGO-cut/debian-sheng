@@ -1,0 +1,6 @@
+[Unit]
+Description=Sync KDE desktop wallpaper to SDDM and Lockscreen
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/sync-kde-wallpaper

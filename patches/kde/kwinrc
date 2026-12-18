@@ -1,0 +1,16 @@
+[Compositing]
+LatencyPolicy=Medium
+
+[Plugins]
+blurEnabled=true
+kscreenEnabled=false
+kwin4_effect_logoutEnabled=false
+lockscreen_unlockEnabled=true
+maximizeEnabled=true
+shakecursorEnabled=false
+
+[Wayland]
+VirtualKeyboardEnabled=true
+
+[Xwayland]
+Scale=2

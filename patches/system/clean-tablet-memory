@@ -1,0 +1,76 @@
+#!/bin/bash
+set -e
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export DBUS_SESSION_BUS_ADDRESS="${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
+
+read_mem() {
+  awk '
+    /^MemTotal:/ {t=$2}
+    /^MemFree:/ {f=$2}
+    /^MemAvailable:/ {a=$2}
+    /^Cached:/ {c=$2}
+    /^Buffers:/ {b=$2}
+    /^SwapTotal:/ {st=$2}
+    /^SwapFree:/ {sf=$2}
+    END { printf "%d %d %d %d %d\n", t, f, a, b+c, st-sf }
+  ' /proc/meminfo
+}
+
+read -r TOTAL FREE_BEFORE AVAIL_BEFORE CACHE_BEFORE SWAP_BEFORE <<< "$(read_mem)"
+
+# 1. Close user-opened desktop apps (keep core KDE/Wayland/input services untouched)
+MY_UNIT=$(basename "$(cat /proc/$$/cgroup | head -n1 | cut -d: -f3)")
+CLOSED_COUNT=0
+while IFS= read -r unit; do
+  [ -z "$unit" ] && continue
+  [ "$unit" = "$MY_UNIT" ] && continue
+  case "$unit" in
+    *fcitx*|*plasma*|*kwin*|*xdg*|*dbus*|*systemd*|*pipewire*|*wireplumber*|*clean-tablet-memory*)
+      continue
+      ;;
+  esac
+  if systemctl --user stop "$unit" 2>/dev/null; then
+    CLOSED_COUNT=$((CLOSED_COUNT + 1))
+  fi
+done < <(systemctl --user list-units --type=scope,service --state=running --no-pager --no-legend 2>/dev/null | awk '{print $1}' | grep -E '^(app-|flatpak-)' || true)
+
+# 2. Stop non-essential background services if respawned
+for p in DiscoverNotifier kdeconnectd baloorunner baloo_file; do
+  pkill -x "$p" 2>/dev/null || true
+done
+systemctl --user reset-failed 2>/dev/null || true
+
+# 3. Refresh plasmashell if bloated (> 700 MiB) to release QML/GPU shmem caches
+PLASMA_NOTE=""
+PLASMA_RSS=$(ps -C plasmashell -o rss= 2>/dev/null | awk '{s+=$1} END{print s+0}')
+if [ "$PLASMA_RSS" -gt 716800 ]; then
+  systemctl --user restart plasma-plasmashell.service 2>/dev/null || true
+  sleep 1.5
+  PLASMA_NOTE="，并刷新桌面缓存"
+fi
+
+# 4. Drop kernel page/dentry/inode caches & compact memory
+sudo -n /usr/local/bin/clean-mem-root
+
+sleep 0.5
+read -r TOTAL FREE_AFTER AVAIL_AFTER CACHE_AFTER SWAP_AFTER <<< "$(read_mem)"
+
+CACHE_FREED_MB=$(( (CACHE_BEFORE - CACHE_AFTER) / 1024 ))
+[ "$CACHE_FREED_MB" -lt 0 ] && CACHE_FREED_MB=0
+AVAIL_GAIN_MB=$(( (AVAIL_AFTER - AVAIL_BEFORE) / 1024 ))
+AVAIL_GB=$(awk -v k="$AVAIL_AFTER" 'BEGIN{printf "%.2f", k/1048576}')
+FREE_GB=$(awk -v k="$FREE_AFTER" 'BEGIN{printf "%.2f", k/1048576}')
+SWAP_MB=$(( SWAP_AFTER / 1024 ))
+
+BODY="已清理应用：${CLOSED_COUNT} 个${PLASMA_NOTE}
+释放缓存：${CACHE_FREED_MB} MB（可用变化 ${AVAIL_GAIN_MB} MB）
+当前空闲：${FREE_GB} GB ｜ 可用：${AVAIL_GB} GB
+ZRAM 已用：${SWAP_MB} MB"
+
+gdbus call --session \
+  --dest org.freedesktop.Notifications \
+  --object-path /org/freedesktop/Notifications \
+  --method org.freedesktop.Notifications.Notify \
+  "一键清理内存" 0 "edit-clear-all" "内存后台清理完成" "$BODY" "[]" "{}" 5000 >/dev/null 2>&1 || true
+
+printf '%s\n' "$BODY"

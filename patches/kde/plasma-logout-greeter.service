@@ -1,0 +1,15 @@
+[Unit]
+Description=Pre-warmed KDE Logout Prompt Greeter
+PartOf=graphical-session.target
+After=plasma-ksmserver.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=dbus
+BusName=org.kde.LogoutPrompt
+ExecStart=/usr/lib/aarch64-linux-gnu/libexec/ksmserver-logout-greeter
+Restart=always
+RestartSec=0.2
+
+[Install]
+WantedBy=graphical-session.target

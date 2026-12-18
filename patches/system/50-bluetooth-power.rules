@@ -1,0 +1,2 @@
+ACTION=="add|change", SUBSYSTEM=="bluetooth", KERNEL=="hci0", ATTR{power/control}="on"
+ACTION=="add|change", SUBSYSTEM=="serial", KERNEL=="serial0-0", DRIVER=="hci_uart_qca", ATTR{power/control}="on"
