@@ -6,6 +6,35 @@
 
 ---
 
+## 已同步的系统与桌面优化
+
+除上游仓库原有的构建流程外，本仓库额外集成了一套针对真机实测的硬件修复与体验优化（位于 `patches/system/` 与 `patches/kde/`）：
+
+### 系统与硬件底层（所有构建均生效）
+- **音频功放修复**：新增 `cs35l43-rebind.service`，开机自动检测并重绑 `1-0040` 功放，避免偶发无声。
+- **无线与蓝牙稳定性**：关闭 NetworkManager 亮屏 Wi-Fi 省电（`30-wifi-powersave.conf`），保持 `hci0` 与串口蓝牙芯片常供电（`50-bluetooth-power.rules`）。
+- **背光权限与 ZRAM**：开放 `ktz8866-backlight` 用户态控制权限（`90-ktz8866-bl-power.rules`），启用 4 GiB `zstd` ZRAM 交换分区与对应内核 VM 调度参数（`99-zram.conf`）。
+- **电源与内存工具**：提供 `screen-power-profile`（熄屏降频/关核/开省电，亮屏恢复）与 `clean-tablet-memory`（释放用户态冗余进程与内核页缓存），同时屏蔽 UFS 设备不需要的 `smartmontools.service`。
+
+### KDE Plasma 桌面体验（选择 `KDE Plasma` 桌面版时自动应用）
+- **短按电源键熄屏锁屏**：内置 `lock-on-screen-off.py` 与 `wait-screen-wake.py` 用户服务，支持背光平滑淡入淡出、锁屏唤醒后自动恢复亮度与性能档位。
+- **指纹解锁与 SDDM / 锁屏优化**：修正 `pam.d/kde-fingerprint` 超时与循环问题，配合锁屏唤醒自动重拉指纹；将不稳定的 S3 睡眠/休眠替换为一键「熄屏」，并配置 SDDM HiDPI 缩放与虚拟键盘。
+- **预模糊壁纸与同步**：`sync-kde-wallpaper` 监听桌面/锁屏壁纸变化，自动生成 1524p 缩放图与预模糊背景（`FrostedWallpaperFader.qml`），消除锁屏与登录界面的高斯模糊卡顿。
+- **Wayland 流畅度与冗余精简**：启用软件光标（`KWIN_FORCE_SW_CURSOR=1`）与 Dolphin 规避 `udisks2` 卡顿包装脚本，禁用 PowerDevil `ddcutil` 轮询，屏蔽 `baloo` / `DiscoverNotifier` / `kdeconnectd` 等后台自启项，并内置锁屏解锁过渡动效（`lockscreen_unlock`）。
+- **中文环境开箱可用**：当 **System language** 选择 `zh_CN.UTF-8` 时，自动预装 `fcitx5` + `fcitx5-rime` 与中文输入法预设。
+
+---
+
+## 已知未解决问题
+
+- **S3 深度睡眠（`deep` / Suspend to RAM）不可用**：当前 `7.3.4-sm8550` 主线内核进入或唤醒 `deep` 深度睡眠时会触发设备复位冷重启；因此默认已关闭闲置自动休眠，仅通过「熄屏 + `screen-power-profile` 关大核/降频」软省电替代，待机功耗仍高于真 S3 睡眠。
+- **指纹登录无法自动解锁 KDE 密码库（KWallet）**：使用指纹在 SDDM 或锁屏界面登录时，`pam_kwallet5` 获取不到明文登录密码，首次启动依赖凭据的应用时仍可能弹出密码库解锁提示。
+- **传感器初始化延迟与告警**：`adsprpcd` 存在缺少 `/odm/etc/sensors/config` 等告警，且 `iio-sensor-proxy` 会因固件 `mount matrix` 全 0 回退到单位矩阵，导致传感器首次初始化偏慢。
+- **驱动与电源域日志告警**：`dmesg` 中仍存在部分 `dummy regulator`、`pmic temp-alarm` 延迟探测以及 `wcd938x_codec`（`Impedance detect ramp error`）等内核告警。
+- **部分个人定制项未内置**：特定第三方客户端、自定义 Plymouth 开机动画、个人壁纸及截图悬浮条脚本未纳入公共仓库，如需使用请自行安装。
+
+---
+
 ## 概述
 
 本项目使用 **GitHub Actions** 为小米平板 6S Pro（`sheng`）自动构建 Debian 根文件系统，生成可直接刷入的 `rootfs.img` 与 `boot.img`。  
@@ -89,25 +118,6 @@
 | [xiaomi-pen-status](https://github.com/ianchb/xiaomi-pen-status) | 显示手写笔连接状态与电量，并自动尝试初始化蓝牙配对连接。 |
 | [xiaomi-sheng-fingerprint](https://github.com/ianchb/xiaomi-sheng-fingerprint) | 提供基于 TEE 的指纹识别支持，包含对 `libfprint` 和 `fprintd` 的适配补丁。 |
 | [xiaomi-sheng-keyboard-helper](https://github.com/ianchb/xiaomi-sheng-keyboard-helper) | 支持官方键盘上的麦克风指示灯，并根据键盘开合角度自动禁用键盘输入。 |
-
----
-
-## 已同步的系统与桌面优化
-
-除上游仓库原有的构建流程外，本仓库额外集成了一套针对真机实测的硬件修复与体验优化（位于 `patches/system/` 与 `patches/kde/`）：
-
-### 系统与硬件底层（所有构建均生效）
-- **音频功放修复**：新增 `cs35l43-rebind.service`，开机自动检测并重绑 `1-0040` 功放，避免偶发无声。
-- **无线与蓝牙稳定性**：关闭 NetworkManager 亮屏 Wi-Fi 省电（`30-wifi-powersave.conf`），保持 `hci0` 与串口蓝牙芯片常供电（`50-bluetooth-power.rules`）。
-- **背光权限与 ZRAM**：开放 `ktz8866-backlight` 用户态控制权限（`90-ktz8866-bl-power.rules`），启用 4 GiB `zstd` ZRAM 交换分区与对应内核 VM 调度参数（`99-zram.conf`）。
-- **电源与内存工具**：提供 `screen-power-profile`（熄屏降频/关核/开省电，亮屏恢复）与 `clean-tablet-memory`（释放用户态冗余进程与内核页缓存），同时屏蔽 UFS 设备不需要的 `smartmontools.service`。
-
-### KDE Plasma 桌面体验（选择 `KDE Plasma` 桌面版时自动应用）
-- **短按电源键熄屏锁屏**：内置 `lock-on-screen-off.py` 与 `wait-screen-wake.py` 用户服务，支持背光平滑淡入淡出、锁屏唤醒后自动恢复亮度与性能档位。
-- **指纹解锁与 SDDM / 锁屏优化**：修正 `pam.d/kde-fingerprint` 超时与循环问题，配合锁屏唤醒自动重拉指纹；将不稳定的 S3 睡眠/休眠替换为一键「熄屏」，并配置 SDDM HiDPI 缩放与虚拟键盘。
-- **预模糊壁纸与同步**：`sync-kde-wallpaper` 监听桌面/锁屏壁纸变化，自动生成 1524p 缩放图与预模糊背景（`FrostedWallpaperFader.qml`），消除锁屏与登录界面的高斯模糊卡顿。
-- **Wayland 流畅度与冗余精简**：启用软件光标（`KWIN_FORCE_SW_CURSOR=1`）与 Dolphin 规避 `udisks2` 卡顿包装脚本，禁用 PowerDevil `ddcutil` 轮询，屏蔽 `baloo` / `DiscoverNotifier` / `kdeconnectd` 等后台自启项，并内置锁屏解锁过渡动效（`lockscreen_unlock`）。
-- **中文环境开箱可用**：当 **System language** 选择 `zh_CN.UTF-8` 时，自动预装 `fcitx5` + `fcitx5-rime` 与中文输入法预设。
 
 ---
 
