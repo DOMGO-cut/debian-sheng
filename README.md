@@ -92,6 +92,25 @@
 
 ---
 
+## 已同步的系统与桌面优化
+
+除上游仓库原有的构建流程外，本仓库额外集成了一套针对真机实测的硬件修复与体验优化（位于 `patches/system/` 与 `patches/kde/`）：
+
+### 系统与硬件底层（所有构建均生效）
+- **音频功放修复**：新增 `cs35l43-rebind.service`，开机自动检测并重绑 `1-0040` 功放，避免偶发无声。
+- **无线与蓝牙稳定性**：关闭 NetworkManager 亮屏 Wi-Fi 省电（`30-wifi-powersave.conf`），保持 `hci0` 与串口蓝牙芯片常供电（`50-bluetooth-power.rules`）。
+- **背光权限与 ZRAM**：开放 `ktz8866-backlight` 用户态控制权限（`90-ktz8866-bl-power.rules`），启用 4 GiB `zstd` ZRAM 交换分区与对应内核 VM 调度参数（`99-zram.conf`）。
+- **电源与内存工具**：提供 `screen-power-profile`（熄屏降频/关核/开省电，亮屏恢复）与 `clean-tablet-memory`（释放用户态冗余进程与内核页缓存），同时屏蔽 UFS 设备不需要的 `smartmontools.service`。
+
+### KDE Plasma 桌面体验（选择 `KDE Plasma` 桌面版时自动应用）
+- **短按电源键熄屏锁屏**：内置 `lock-on-screen-off.py` 与 `wait-screen-wake.py` 用户服务，支持背光平滑淡入淡出、锁屏唤醒后自动恢复亮度与性能档位。
+- **指纹解锁与 SDDM / 锁屏优化**：修正 `pam.d/kde-fingerprint` 超时与循环问题，配合锁屏唤醒自动重拉指纹；将不稳定的 S3 睡眠/休眠替换为一键「熄屏」，并配置 SDDM HiDPI 缩放与虚拟键盘。
+- **预模糊壁纸与同步**：`sync-kde-wallpaper` 监听桌面/锁屏壁纸变化，自动生成 1524p 缩放图与预模糊背景（`FrostedWallpaperFader.qml`），消除锁屏与登录界面的高斯模糊卡顿。
+- **Wayland 流畅度与冗余精简**：启用软件光标（`KWIN_FORCE_SW_CURSOR=1`）与 Dolphin 规避 `udisks2` 卡顿包装脚本，禁用 PowerDevil `ddcutil` 轮询，屏蔽 `baloo` / `DiscoverNotifier` / `kdeconnectd` 等后台自启项，并内置锁屏解锁过渡动效（`lockscreen_unlock`）。
+- **中文环境开箱可用**：当 **System language** 选择 `zh_CN.UTF-8` 时，自动预装 `fcitx5` + `fcitx5-rime` 与中文输入法预设。
+
+---
+
 ## 刷入设备
 
 ### 前置条件
